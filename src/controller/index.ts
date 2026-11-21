@@ -1,29 +1,32 @@
-import type { ControllerLayoutKey } from "@open-party-lab/game-core";
+import type { ControllerLayoutKey, SupportedLanguage } from "@open-party-lab/game-core";
 import { classActions, dungeonPartyManifest } from "../manifest.js";
 import { campActions } from "../content.js";
 import type { DungeonActionId, DungeonPartyControllerState } from "../protocol.js";
 
 interface RenderContext {
   state: {
-    preferredLanguage?: "de" | "en";
-    room?: { language?: "de" | "en"; players?: Array<{ id: string; name: string }> } | null;
+    preferredLanguage?: SupportedLanguage;
+    room?: { language?: SupportedLanguage; players?: Array<{ id: string; name: string }> } | null;
     player?: { id: string } | null;
     game?: { phase?: string; state?: unknown } | null;
   };
   onInput(input: unknown): void;
 }
 
-const actionLabels: Record<"de" | "en", Record<DungeonActionId, string>> = {
+const actionLabels: Record<SupportedLanguage, Record<DungeonActionId, string>> = {
   de: { fight: "Kämpfen", aid: "Helfen", loot: "Beute sichern", ...Object.fromEntries(Object.values(classActions).map((value) => [value.id, value.name.de])) } as Record<DungeonActionId, string>,
-  en: { fight: "Fight", aid: "Help", loot: "Grab loot", ...Object.fromEntries(Object.values(classActions).map((value) => [value.id, value.name.en])) } as Record<DungeonActionId, string>
+  en: { fight: "Fight", aid: "Help", loot: "Grab loot", ...Object.fromEntries(Object.values(classActions).map((value) => [value.id, value.name.en])) } as Record<DungeonActionId, string>,
+  es: { fight: "Luchar", aid: "Ayudar", loot: "Asegurar botín", ...Object.fromEntries(Object.values(classActions).map((value) => [value.id, value.name.es])) } as Record<DungeonActionId, string>,
+  fr: { fight: "Combattre", aid: "Aider", loot: "Récupérer le butin", ...Object.fromEntries(Object.values(classActions).map((value) => [value.id, value.name.fr])) } as Record<DungeonActionId, string>,
+  "pt-BR": { fight: "Lutar", aid: "Ajudar", loot: "Pegar tesouro", ...Object.fromEntries(Object.values(classActions).map((value) => [value.id, value.name["pt-BR"]])) } as Record<DungeonActionId, string>
 };
 
 export const controllerGame = {
   id: dungeonPartyManifest.id,
   layoutKey: "dungeon_party" as ControllerLayoutKey,
   buildLayout({ state, onInput }: RenderContext) {
-    const language = state.room?.language ?? state.preferredLanguage;
-    const en = language === "en";
+    const locale = state.room?.language ?? state.preferredLanguage ?? "de";
+    const en = locale !== "de";
     const copy = en ? "en" : "de";
     const game = (state.game?.state ?? {}) as Partial<DungeonPartyControllerState>;
     const playerId = state.player?.id ?? "";
@@ -55,7 +58,7 @@ export const controllerGame = {
     };
     const choices = stage === "camp" && !game.ownCampSubmitted
       ? Object.entries(campActions).map(([id, action]) => ({
-        id, label: action.name[copy], description: action.description[copy], symbol: action.symbol,
+        id, label: action.name[locale], description: action.description[locale], symbol: action.symbol,
         disabled: (hero?.gold ?? 0) < action.cost,
         onSelect: () => send("dungeon_camp_action", { action: id })
       }))
@@ -70,19 +73,19 @@ export const controllerGame = {
         ? (["fight", "aid", "loot", ...(hero && classActions[hero.classId] ? [classActions[hero.classId].id] : [])] as DungeonActionId[]).map((action) => ({
           id: action,
           symbol: action === "fight" ? "⚔" : action === "aid" ? "✚" : action === "loot" ? "¤" : "✦",
-          label: actionLabels[copy][action] ?? action,
+          label: actionLabels[locale][action] ?? action,
           description: action === "fight"
             ? (en ? "Roll a d6, add your class bonus and equipment. Gain 1 fame." : "Wirf einen W6 und addiere Klassenbonus und Ausrüstung. Du erhältst 1 Ruhm.") + (hero?.classId === "mage" ? (en ? " Rolling 1 costs 1 health." : " Eine 1 kostet 1 Leben.") : "")
             : action === "aid"
               ? (en ? "Add steady power; Clerics can heal a wounded hero. Gain 1 fame." : "Bring verlässliche Kraft ein; Kleriker heilen. Du erhältst 1 Ruhm.")
               : action === "loot"
                 ? (en ? "Gain 2 gold regardless. On success, gain 2 fame and draw a card; on failure, take extra damage." : "2 Gold sicher. Bei Erfolg gibt es 2 Ruhm und eine Karte; bei Misserfolg erleidest du mehr Schaden.")
-                : (classActions[hero?.classId ?? ""]?.description[copy] ?? "") + (en ? " No base Fight/Help fame." : " Kein Kampf-/Hilfe-Grundruhm."),
+        : (classActions[hero?.classId ?? ""]?.description[locale] ?? "") + (en ? " No base Fight/Help fame." : " Kein Kampf-/Hilfe-Grundruhm."),
           onSelect: () => send("dungeon_action", { action })
         }))
         : [];
 
-    const actionName = (action: string | undefined) => actionLabels[copy][(action as DungeonActionId) ?? "fight"] ?? action ?? actionLabels[copy].fight;
+    const actionName = (action: string | undefined) => actionLabels[locale][(action as DungeonActionId) ?? "fight"] ?? action ?? actionLabels[locale].fight;
     const revealedActions = mode === "response"
       ? (game.heroes ?? []).map((entry) => `${entry.name}: ${actionName(game.revealedActionsByPlayer?.[entry.playerId])}`)
       : [];
@@ -174,7 +177,7 @@ export const controllerGame = {
 
     return {
       kind: "dungeon_party",
-      language,
+      language: locale,
       mode,
       resetKey: `${game.encounterIndex ?? 0}-${stage}-${resolution?.id ?? ""}`,
       ownPlayerId: playerId,
@@ -195,7 +198,7 @@ export const controllerGame = {
       roomRule: !camp ? encounter?.rule : undefined,
       preparedPower: game.preparedPower ?? 0,
       campResults: stage === "camp_reveal" ? (game.campResults ?? []).map((entry) => ({
-        playerName: entry.playerName, action: campActions[entry.action].name[copy], symbol: campActions[entry.action].symbol,
+        playerName: entry.playerName, action: campActions[entry.action].name[locale], symbol: campActions[entry.action].symbol,
         healthDelta: entry.healthDelta, goldDelta: entry.goldDelta, powerDelta: entry.powerDelta,
         cards: entry.cards.map((card) => ({ ...card, artKey: card.effect ?? card.kind }))
       })) : undefined,

@@ -1,4 +1,4 @@
-import type { BaseRoundState, PlayerInput } from "@open-party-lab/game-core";
+import type { BaseRoundState, PlayerInput, SupportedLanguage } from "@open-party-lab/game-core";
 
 export type DungeonActionId = "fight" | "loot" | "aid" | "warrior_guard" | "mage_burst" | "rogue_lift" | "cleric_heal" | "bard_inspire" | "tinkerer_improvise";
 export type DungeonCardEffect = "intrigue" | "false_bill" | "rally" | "ward" | "jam" | "reinforce" | "heal" | "weaken" | "fortune" | "barrier";
@@ -143,7 +143,7 @@ export interface DungeonEncounter {
 
 export interface DungeonPartyState extends BaseRoundState {
   stage: "voting" | "planning" | "response" | "reveal" | "camp" | "camp_reveal" | "complete";
-  language: "de" | "en";
+  language: SupportedLanguage;
   encounterIndex: number;
   encounters: DungeonEncounter[];
   heroes: DungeonHero[];

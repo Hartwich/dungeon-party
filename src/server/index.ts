@@ -1,5 +1,5 @@
 import { dungeonCopy, bossPhaseName } from "../text.js";
-import { createBaseRoundState, roundPhaseDurations, transitionRoundState, type ScoreEntry, type ServerGame } from "@open-party-lab/game-core";
+import { createBaseRoundState, roundPhaseDurations, transitionRoundState, type ScoreEntry, type ServerGame, type SupportedLanguage } from "@open-party-lab/game-core";
 import { classActions, dungeonPartyManifest } from "../manifest.js";
 import { campActions, cardCatalog, localizedRoom, roomPools, roomRules, routePools } from "../content.js";
 import type { DungeonActionId, DungeonCard, DungeonEncounter, DungeonPartyControllerState, DungeonPartyInput, DungeonPartyPublicState, DungeonPartyState, DungeonCampResult } from "../protocol.js";
@@ -9,7 +9,7 @@ const bossPhaseNames = ["Der Vertrag", "Das Drachenfeuer", "Die letzte Klausel"]
 const bossPhaseCount = bossPhaseNames.length;
 const bossPhaseAttemptLimit = 2;
 const classNames: Record<string, string> = { warrior: "Krieger", mage: "Magier", rogue: "Schurke", cleric: "Kleriker", bard: "Barde", tinkerer: "Tüftler" };
-function createEncounters(playerCount: number, language: "de" | "en", initialSeed: number): DungeonEncounter[] {
+function createEncounters(playerCount: number, language: SupportedLanguage, initialSeed: number): DungeonEncounter[] {
   let seed = initialSeed;
   const random = (length: number) => { seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0; return (seed >>> 8) % length; };
   const shuffle = <T,>(values: T[]): T[] => {
@@ -23,10 +23,10 @@ function createEncounters(playerCount: number, language: "de" | "en", initialSee
   const late = shuffle(roomPools.late);
   const rules = shuffle(roomRules(language));
   const room = (template: (typeof early)[number], index: number) => ({ ...localizedRoom(template, language, scale), rule: rules[index % rules.length] });
-  const branch = (id: string): DungeonEncounter => ({ id, name: language === "en" ? "Fork in the dungeon" : "Weggabelung im Dungeon", flavor: "", kind: "event", difficulty: 0, health: 0, maxHealth: 0, cleared: false });
+  const branch = (id: string): DungeonEncounter => ({ id, name: language !== "de" ? "Fork in the dungeon" : "Weggabelung im Dungeon", flavor: "", kind: "event", difficulty: 0, health: 0, maxHealth: 0, cleared: false });
   return [room(early[0]!, 0), room(early[1]!, 1), branch("first-route"), room(middle[0]!, 2), branch("second-route"), room(middle[1]!, 3), room(late[0]!, 4), {
-    id: "boss", artKey: "boss", name: language === "en" ? "The dragon with the small print" : "Der Drache mit dem Kleingedruckten",
-    flavor: language === "en" ? "The final boss would like to discuss the terms." : "Der Endgegner möchte kurz die Bedingungen besprechen.", kind: "boss", difficulty: 24 + scale, health: 3, maxHealth: 3, cleared: false
+    id: "boss", artKey: "boss", name: language !== "de" ? "The dragon with the small print" : "Der Drache mit dem Kleingedruckten",
+    flavor: language !== "de" ? "The final boss would like to discuss the terms." : "Der Endgegner möchte kurz die Bedingungen besprechen.", kind: "boss", difficulty: 24 + scale, health: 3, maxHealth: 3, cleared: false
   }];
 }
 
@@ -51,7 +51,7 @@ function pickClass(selectedId: string | null | undefined): string {
 
 function startPlanning(state: DungeonPartyState, now: number, encounterIndex: number, routeResolved = false): DungeonPartyState {
   if ([3, 7].includes(encounterIndex) && !state.completedCamps.includes(encounterIndex)) {
-    return { ...state, stage: "camp", encounterIndex, campChoicesByPlayer: {}, campResults: [], continueByPlayerId: {}, completedCamps: [...state.completedCamps, encounterIndex], lastResolution: undefined, lastRolls: undefined, message: state.language === "en" ? "Prepare at the campfire." : "Bereitet euch am Lagerfeuer vor.", updatedAt: now };
+    return { ...state, stage: "camp", encounterIndex, campChoicesByPlayer: {}, campResults: [], continueByPlayerId: {}, completedCamps: [...state.completedCamps, encounterIndex], lastResolution: undefined, lastRolls: undefined, message: state.language !== "de" ? "Prepare at the campfire." : "Bereitet euch am Lagerfeuer vor.", updatedAt: now };
   }
   if (!routeResolved && [2, 4].includes(encounterIndex)) {
     return {
@@ -78,7 +78,7 @@ function startPlanning(state: DungeonPartyState, now: number, encounterIndex: nu
       partyPower: undefined, resolution: undefined
     }
     : encounter);
-  return { ...state, stage: "planning", encounterIndex, encounters, actionsByPlayer: {}, responsesByPlayerId: {}, routeVotesByPlayer: {}, continueByPlayerId: {}, routeOptions: undefined, lastRolls: undefined, lastResolution: undefined, message: state.language === "en" ? "Choose your actions." : "Wählt eure Aktionen.", updatedAt: now };
+  return { ...state, stage: "planning", encounterIndex, encounters, actionsByPlayer: {}, responsesByPlayerId: {}, routeVotesByPlayer: {}, continueByPlayerId: {}, routeOptions: undefined, lastRolls: undefined, lastResolution: undefined, message: state.language !== "de" ? "Choose your actions." : "Wählt eure Aktionen.", updatedAt: now };
 }
 
 function resolveRouteVote(state: DungeonPartyState, now: number): DungeonPartyState {
@@ -114,7 +114,7 @@ function hasPlayableResponse(state: DungeonPartyState, playerId: string): boolea
   });
 }
 
-function grantLootCard(hero: DungeonPartyState["heroes"][number], hands: Record<string, DungeonCard[]>, seed: number, encounterIndex: number, drawIndex: number, language: "de" | "en"): DungeonCard {
+function grantLootCard(hero: DungeonPartyState["heroes"][number], hands: Record<string, DungeonCard[]>, seed: number, encounterIndex: number, drawIndex: number, language: SupportedLanguage): DungeonCard {
   const catalog = cardCatalog(language);
   const cardTemplate = catalog[((seed >>> 8) + encounterIndex + drawIndex) % catalog.length]!;
   const card = { ...cardTemplate, id: `${cardTemplate.id}-${hero.playerId}-${encounterIndex}-${seed}-${drawIndex}` };
@@ -137,7 +137,7 @@ function playerPower(heroClass: string, action: DungeonActionId, roll: number, i
   return 2 + roll + itemPower + ({ warrior: 2, mage: 3, rogue: 1, cleric: 1, bard: 1, tinkerer: 2 }[heroClass] ?? 0);
 }
 
-function grantBossReward(hero: DungeonPartyState["heroes"][number], hands: Record<string, DungeonCard[]>, seed: number, encounterIndex: number, phaseIndex: number, language: "de" | "en"): DungeonCard {
+function grantBossReward(hero: DungeonPartyState["heroes"][number], hands: Record<string, DungeonCard[]>, seed: number, encounterIndex: number, phaseIndex: number, language: SupportedLanguage): DungeonCard {
   const effectCards = cardCatalog(language).filter((card) => card.kind === "effect");
   const template = effectCards[((seed >>> 8) + encounterIndex + phaseIndex) % effectCards.length]!;
   const card = { ...template, id: `${template.id}-${hero.playerId}-${encounterIndex}-${phaseIndex}-${seed}` };
@@ -157,13 +157,13 @@ function resolveCamp(state: DungeonPartyState, now: number): DungeonPartyState {
     const cards: DungeonCard[] = [];
     if (action === "rest") hero.health = Math.min(maxHealth, hero.health + 3);
     if (action === "scout") preparedPower += 2;
-    if (action === "upgrade") hero.items.push({ id: `camp-upgrade-${state.encounterIndex}-${hero.playerId}`, name: state.language === "en" ? "Camp upgrade" : "Lager-Aufrüstung", description: "+1", attack: 1 });
+    if (action === "upgrade") hero.items.push({ id: `camp-upgrade-${state.encounterIndex}-${hero.playerId}`, name: state.language !== "de" ? "Camp upgrade" : "Lager-Aufrüstung", description: "+1", attack: 1 });
     if (action === "stock") {
       for (let draw = 0; draw < 2; draw++) cards.push(grantBossReward(hero, handsByPlayerId, state.seed + index * 7919, state.encounterIndex, draw, state.language));
     }
     return { playerId: hero.playerId, playerName: hero.name, action, healthDelta: hero.health - before, goldDelta: -cost, powerDelta: action === "upgrade" ? 1 : action === "scout" ? 2 : 0, cards };
   });
-  return { ...state, stage: "camp_reveal", heroes, handsByPlayerId, preparedPower, campResults, continueByPlayerId: {}, message: state.language === "en" ? "Everyone has prepared. Continue when ready." : "Alle sind vorbereitet. Weiter, wenn ihr bereit seid.", updatedAt: now };
+  return { ...state, stage: "camp_reveal", heroes, handsByPlayerId, preparedPower, campResults, continueByPlayerId: {}, message: state.language !== "de" ? "Everyone has prepared. Continue when ready." : "Alle sind vorbereitet. Weiter, wenn ihr bereit seid.", updatedAt: now };
 }
 
 function resolveEncounter(state: DungeonPartyState, now: number): DungeonPartyState {
@@ -402,7 +402,7 @@ function resolveEncounter(state: DungeonPartyState, now: number): DungeonPartySt
   } else if (success && current.id === "library") {
     for (const hero of heroes) if (["aid", "cleric_heal"].includes(state.actionsByPlayer[hero.playerId]?.action ?? "")) hero.fame += 2;
   } else if (success && current.id === "forge") {
-    for (const hero of heroes) hero.items.push({ id: `forge-${hero.playerId}`, name: state.language === "en" ? "Forge upgrade" : "Schmiede-Aufrüstung", description: "+1", attack: 1 });
+    for (const hero of heroes) hero.items.push({ id: `forge-${hero.playerId}`, name: state.language !== "de" ? "Forge upgrade" : "Schmiede-Aufrüstung", description: "+1", attack: 1 });
   } else if (success && current.id === "arena") {
     for (const hero of heroes) hero.fame += 2;
   }

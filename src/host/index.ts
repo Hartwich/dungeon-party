@@ -1,12 +1,13 @@
 import { classActions, dungeonPartyManifest } from "../manifest.js";
 import type { DungeonPartyPublicState } from "../protocol.js";
+import type { SupportedLanguage } from "@open-party-lab/game-core";
 import { classEmblem, effectSymbol, encounterIllustration, campIllustration } from "./art.js";
 import { campActions } from "../content.js";
 import { DungeonAudioRig } from "./audio.js";
 
 interface HostState {
   game?: { phase?: string; state?: unknown } | null;
-  room?: { language?: "de" | "en" } | null;
+  room?: { language?: import("@open-party-lab/game-core").SupportedLanguage } | null;
 }
 interface HostSource {
   getState(): HostState | null;
@@ -16,9 +17,16 @@ interface HostSource {
 function esc(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
 }
-function className(id: string, en: boolean): string {
-  const names: Record<string, [string, string]> = { warrior: ["Krieger", "Warrior"], mage: ["Magier", "Mage"], rogue: ["Schurke", "Rogue"], cleric: ["Kleriker", "Cleric"], bard: ["Barde", "Bard"], tinkerer: ["Tüftler", "Tinkerer"] };
-  return names[id]?.[en ? 1 : 0] ?? id;
+function className(id: string, language: SupportedLanguage): string {
+  const names: Record<string, Record<SupportedLanguage, string>> = {
+    warrior: { de: "Krieger", en: "Warrior", es: "Guerrero", fr: "Guerrier", "pt-BR": "Guerreiro" },
+    mage: { de: "Magier", en: "Mage", es: "Maga", fr: "Mage", "pt-BR": "Mago" },
+    rogue: { de: "Schurke", en: "Rogue", es: "Pícaro", fr: "Voleur", "pt-BR": "Ladino" },
+    cleric: { de: "Kleriker", en: "Cleric", es: "Clériga", fr: "Clerc", "pt-BR": "Clérigo" },
+    bard: { de: "Barde", en: "Bard", es: "Bardo", fr: "Barde", "pt-BR": "Bardo" },
+    tinkerer: { de: "Tüftler", en: "Tinkerer", es: "Inventora", fr: "Bricoleur", "pt-BR": "Inventor" }
+  };
+  return names[id]?.[language] ?? id;
 }
 
 function delta(value: number, icon: string): string {
@@ -45,7 +53,8 @@ function cubeSvg(value: number, rolling = false, en = false): string {
 
 function render(root: HTMLElement, appState: HostState | null, beat?: StoryBeat, soundEnabled = true): void {
   const state = (appState?.game?.state ?? {}) as Partial<DungeonPartyPublicState>;
-  const en = appState?.room?.language === "en";
+  const language = appState?.room?.language ?? "de";
+  const en = language !== "de";
   const encounter = state.encounters?.[state.encounterIndex ?? -1];
   const heroes = [...(state.heroes ?? [])].sort((a, b) => b.fame - a.fame);
   const final = state.stage === "complete";
@@ -55,7 +64,7 @@ function render(root: HTMLElement, appState: HostState | null, beat?: StoryBeat,
     ? '<p class="dp-party-modifiers">' + (en ? 'CARDS & SCOUTS: ' : 'KARTEN & SPÄHER: ') + (result.sharedPower > 0 ? '+' : '') + result.sharedPower + ' ⚔ · ' + (en ? 'TARGET MODIFIER: ' : 'ZIELWERT-ÄNDERUNG: ') + (result.difficultyModifier > 0 ? '+' : '') + result.difficultyModifier + '</p>' : '';
   const camp = state.stage === "camp" || state.stage === "camp_reveal";
   const readyPhase = state.stage === "reveal" || state.stage === "camp_reveal";
-  const actionLabel = (action?: string) => ({ fight: en ? "Fight" : "Kampf", aid: en ? "Help" : "Hilfe", loot: en ? "Loot" : "Beute", ...Object.fromEntries(Object.values(classActions).map((entry) => [entry.id, entry.name[en ? "en" : "de"]])) } as Record<string, string>)[action ?? "fight"];
+  const actionLabel = (action?: string) => ({ fight: ({ de: "Kampf", en: "Fight", es: "Lucha", fr: "Combat", "pt-BR": "Combate" } as Record<SupportedLanguage, string>)[language], aid: ({ de: "Hilfe", en: "Help", es: "Ayuda", fr: "Aide", "pt-BR": "Ajuda" } as Record<SupportedLanguage, string>)[language], loot: ({ de: "Beute", en: "Loot", es: "Botín", fr: "Butin", "pt-BR": "Tesouro" } as Record<SupportedLanguage, string>)[language], ...Object.fromEntries(Object.values(classActions).map((entry) => [entry.id, entry.name[language]])) } as Record<string, string>)[action ?? "fight"];
   const stageLabel = camp ? (en ? "CAMPFIRE" : "LAGERFEUER") : state.stage === "voting" ? (en ? "ROUTE VOTE" : "WEGWAHL")
     : state.stage === "planning" ? (en ? "SECRET ACTIONS" : "GEHEIME AKTIONEN")
       : state.stage === "response" ? (en ? "PLAY A CARD" : "KARTE SPIELEN")
@@ -71,7 +80,7 @@ function render(root: HTMLElement, appState: HostState | null, beat?: StoryBeat,
     esc(({ battle: en ? "BATTLE" : "KAMPF", challenge: en ? "CHALLENGE" : "HERAUSFORDERUNG", event: en ? "EVENT" : "EREIGNIS", boss: en ? "BOSS" : "ENDGEGNER" })[route.kind]) + " · " + (en ? "TARGET" : "ZIELWERT") + " " + route.difficulty + "</span><h3>" + esc(route.name) + "</h3><p>" + esc(route.description) + "</p></div></article>"
   ).join("");
   const campPanel = camp ? '<section class="dp-camp"><div class="dp-camp-landscape">' + campIllustration() + '<div class="dp-camp-title"><small>' + (en ? "A BREATH BEFORE THE NEXT ROOM" : "DURCHATMEN VOR DEM NÄCHSTEN RAUM") + '</small><h2>' + (en ? "Around the campfire" : "Rund ums Lagerfeuer") + '</h2><p>' + (state.stage === "camp" ? (en ? "Heal, restock, upgrade or scout. Choose on your phone." : "Heilen, Karten kaufen, aufrüsten oder spähen. Wählt am Handy.") : (en ? "Your preparations are complete. Continue when everyone is ready." : "Die Vorbereitungen sind abgeschlossen. Weiter, sobald alle bereit sind.")) + '</p></div></div>' +
-    (state.stage === "camp" ? '<div class="dp-camp-options">' + Object.values(campActions).map((action) => '<article><i>' + action.symbol + '</i><b>' + esc(action.name[en ? "en" : "de"]) + '</b><span>' + esc(action.description[en ? "en" : "de"]) + '</span></article>').join("") + '</div>' :
+    (state.stage === "camp" ? '<div class="dp-camp-options">' + Object.values(campActions).map((action) => '<article><i>' + action.symbol + '</i><b>' + esc(action.name[language]) + '</b><span>' + esc(action.description[language]) + '</span></article>').join("") + '</div>' :
       '<div class="dp-camp-results">' + (state.campResults ?? []).map((entry) => '<article><i>' + campActions[entry.action].symbol + '</i><div><b>' + esc(entry.playerName) + '</b><span>' + esc(campActions[entry.action].name[en ? "en" : "de"]) + '</span><small>' + entry.cards.map((card) => esc(card.name)).join(" · ") + '</small></div><strong>' + delta(entry.healthDelta, "♥") + delta(entry.goldDelta, "¤") + delta(entry.powerDelta, "⚔") + '</strong></article>').join("") + '</div>') + '</section>' : "";
   const responseActions = state.stage === "response" ?
     '<section class="dp-action-strip"><div class="dp-section-label"><span>' + (en ? "SEALED ACTIONS REVEALED" : "AKTIONEN AUFGEDECKT") + '</span><b>' + (state.submittedCount ?? heroes.length) + "/" + heroes.length + '</b></div><div class="dp-action-chips">' +
@@ -95,7 +104,7 @@ function render(root: HTMLElement, appState: HostState | null, beat?: StoryBeat,
     const stepLabel = (en ? "SCENE " : "SZENE ") + `${Math.min(beat.index + 1, Math.max(1, steps))} / ${Math.max(1, steps)}`;
     if (beat.scene === "actions" && focusHero) {
       const special = classActions[focusHero.classId]?.id === focusHero.action ? classActions[focusHero.classId] : undefined;
-      return '<section class="dp-story-scene action-scene" data-scene="action"><div class="dp-story-eyebrow">' + stepLabel + ' · ' + (en ? "HERO ACTION" : "HELDENAKTION") + '</div><div class="dp-story-hero"><span class="dp-story-portrait">' + classEmblem(focusHero.classId) + '</span><div><small>' + esc(className(focusHero.classId, en).toLocaleUpperCase(en ? "en" : "de")) + '</small><h2>' + esc(focusHero.name) + '</h2><b>' + esc(actionLabel(focusHero.action)) + '</b><p>' + esc(special?.description[en ? "en" : "de"] ?? (focusHero.action === "fight" ? (en ? "Roll, add your class power and equipment." : "Würfelwurf plus Klassenkraft und Ausrüstung.") : focusHero.action === "aid" ? (en ? "Add support to the party total." : "Du bringst Unterstützung in die Gruppenprobe.") : (en ? "Trade power for personal treasure." : "Du tauschst Kampfkraft gegen persönliche Beute."))) + '</p></div></div><div class="dp-story-progress">' + result.heroes.map((_hero, index) => '<i class="' + (index <= beat.index ? "on" : "") + '"></i>').join("") + '</div></section>';
+      return '<section class="dp-story-scene action-scene" data-scene="action"><div class="dp-story-eyebrow">' + stepLabel + ' · ' + (en ? "HERO ACTION" : "HELDENAKTION") + '</div><div class="dp-story-hero"><span class="dp-story-portrait">' + classEmblem(focusHero.classId) + '</span><div><small>' + esc(className(focusHero.classId, language).toLocaleUpperCase(language)) + '</small><h2>' + esc(focusHero.name) + '</h2><b>' + esc(actionLabel(focusHero.action)) + '</b><p>' + esc(special?.description[language] ?? (focusHero.action === "fight" ? (en ? "Roll, add your class power and equipment." : "Würfelwurf plus Klassenkraft und Ausrüstung.") : focusHero.action === "aid" ? (en ? "Add support to the party total." : "Du bringst Unterstützung in die Gruppenprobe.") : (en ? "Trade power for personal treasure." : "Du tauschst Kampfkraft gegen persönliche Beute."))) + '</p></div></div><div class="dp-story-progress">' + result.heroes.map((_hero, index) => '<i class="' + (index <= beat.index ? "on" : "") + '"></i>').join("") + '</div></section>';
     }
     if (beat.scene === "cards" && focusCard) {
       return '<section class="dp-story-scene card-scene"><div class="dp-story-eyebrow">' + stepLabel + ' · ' + (en ? "CARD ON THE TABLE" : "KARTE AUF DEM TISCH") + '</div><article class="dp-story-card"><span class="dp-story-card-art">' + effectSymbol(focusCard.effect) + '</span><div><small>' + esc(focusCard.playerName) + (en ? " plays" : " spielt") + '</small><h2>' + esc(focusCard.name) + '</h2><p>' + esc(focusCard.description) + '</p><p>' + (focusCard.targetName ? (en ? "Target: " : "Ziel: ") + esc(focusCard.targetName) : (en ? "Affects the whole party." : "Wirkt auf die ganze Gruppe.")) + '</p></div></article><div class="dp-story-progress">' + result.cards.map((_card, index) => '<i class="' + (index <= beat.index ? "on" : "") + '"></i>').join("") + '</div></section>';

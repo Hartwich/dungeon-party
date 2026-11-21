@@ -1,7 +1,8 @@
+import type { SupportedLanguage } from "@open-party-lab/game-core";
 import type { DungeonCampAction, DungeonCard, DungeonEncounter, DungeonRoomRule } from "./protocol.js";
 
-type Text = { de: string; en: string };
-const text = (de: string, en: string): Text => ({ de, en });
+type Text = Record<SupportedLanguage, string>;
+const text = (de: string, en: string, es = en, fr = en, ptBR = en): Text => ({ de, en, es, fr, "pt-BR": ptBR });
 type CardTemplate = Omit<DungeonCard, "name" | "description"> & { name: Text; description: Text };
 const gear = (id: string, name: Text, description: Text, attack = 1): CardTemplate => ({ id, name, description, attack, kind: "equipment" });
 const spell = (id: string, name: Text, description: Text, effect: DungeonCard["effect"], extra: Partial<CardTemplate> = {}): CardTemplate => ({ id, name, description, attack: 0, kind: "effect", effect, ...extra });
@@ -29,25 +30,25 @@ const cards: CardTemplate[] = [
   gear("lantern", text("Laterne der offensichtlichen Fallen", "Lantern of obvious traps"), text("+2 Kampfkraft. Jetzt siehst du wenigstens, was dich trifft.", "+2 power. At least you can see what hits you."), 2)
 ];
 
-export function cardCatalog(language: "de" | "en"): DungeonCard[] {
+export function cardCatalog(language: SupportedLanguage): DungeonCard[] {
   return cards.map((card) => ({ ...card, name: card.name[language], description: card.description[language] }));
 }
 
 export const campActions: Record<DungeonCampAction, { name: Text; description: Text; symbol: string; cost: number }> = {
-  rest: { name: text("Am Feuer ausruhen", "Rest by the fire"), description: text("Kostenlos · +3 Leben, höchstens 8.", "Free · restore 3 health, up to 8."), symbol: "♥", cost: 0 },
-  stock: { name: text("Karten nachkaufen", "Restock cards"), description: text("2 Gold · Ziehe 2 Aktionskarten.", "2 gold · draw 2 action cards."), symbol: "▱", cost: 2 },
-  upgrade: { name: text("Ausrüstung verbessern", "Upgrade equipment"), description: text("3 Gold · Dauerhaft +1 Kampfkraft.", "3 gold · permanently gain +1 power."), symbol: "⚒", cost: 3 },
-  scout: { name: text("Den Weg auskundschaften", "Scout ahead"), description: text("Kostenlos · +2 Gruppenkraft im nächsten Raum. Mehrere Späher addieren sich.", "Free · +2 party power next room. Multiple scouts stack."), symbol: "⌖", cost: 0 }
+  rest: { name: text("Am Feuer ausruhen", "Rest by the fire", "Descansar junto al fuego", "Se reposer près du feu", "Descansar junto à fogueira"), description: text("Kostenlos · +3 Leben, höchstens 8.", "Free · restore 3 health, up to 8.", "Gratis · recupera 3 de salud, hasta 8.", "Gratuit · récupérez 3 points de vie, jusqu’à 8.", "Grátis · recupera 3 de vida, até 8."), symbol: "♥", cost: 0 },
+  stock: { name: text("Karten nachkaufen", "Restock cards", "Reponer cartas", "Réapprovisionner les cartes", "Repor cartas"), description: text("2 Gold · Ziehe 2 Aktionskarten.", "2 gold · draw 2 action cards.", "2 monedas · roba 2 cartas de acción.", "2 pièces · piochez 2 cartes d’action.", "2 moedas · compre 2 cartas de ação."), symbol: "▱", cost: 2 },
+  upgrade: { name: text("Ausrüstung verbessern", "Upgrade equipment", "Mejorar equipo", "Améliorer l’équipement", "Melhorar equipamento"), description: text("3 Gold · Dauerhaft +1 Kampfkraft.", "3 gold · permanently gain +1 power.", "3 monedas · +1 de fuerza permanente.", "3 pièces · +1 de puissance permanent.", "3 moedas · +1 de força permanente."), symbol: "⚒", cost: 3 },
+  scout: { name: text("Den Weg auskundschaften", "Scout ahead", "Explorar el camino", "Repérer le chemin", "Explorar o caminho"), description: text("Kostenlos · +2 Gruppenkraft im nächsten Raum. Mehrere Späher addieren sich.", "Free · +2 party power next room. Multiple scouts stack.", "Gratis · +2 de fuerza de grupo en la próxima sala. Los exploradores se acumulan.", "Gratuit · +2 de puissance au prochain lieu. Les éclaireurs se cumulent.", "Grátis · +2 de força do grupo na próxima sala. Exploradores se acumulam."), symbol: "⌖", cost: 0 }
 };
 
 const rules: Array<Omit<DungeonRoomRule, "name" | "description"> & { name: Text; description: Text }> = [
-  { id: "frontline", name: text("Offene Flanke", "Open flank"), description: text("Kämpfen und Abfangen bringen +2 Kraft pro Person.", "Fight and Guard add +2 power per hero."), symbol: "⚔" },
-  { id: "echo", name: text("Halle des Echos", "Echo chamber"), description: text("Helfen und Heilgebet bringen +3 Kraft pro Person.", "Help and Healing prayer add +3 power per hero."), symbol: "♫" },
-  { id: "arcane", name: text("Magischer Sturm", "Arcane storm"), description: text("Jede Klassenaktion bringt +2 Kraft.", "Each class action adds +2 power."), symbol: "✦" },
-  { id: "riches", name: text("Goldrausch", "Gold rush"), description: text("Wer Beute sichert, erhält bei Erfolg zusätzlich 2 Gold.", "Looting grants 2 extra gold on success."), symbol: "¤" },
-  { id: "danger", name: text("Hinterhalt", "Ambush"), description: text("Niederlage: alle +1 Schaden. Erfolg: alle +1 Ruhm.", "Failure: everyone takes +1 damage. Success: everyone gains +1 fame."), symbol: "⚡" }
+  { id: "frontline", name: text("Offene Flanke", "Open flank", "Flanco abierto", "Flanc exposé", "Flanco aberto"), description: text("Kämpfen und Abfangen bringen +2 Kraft pro Person.", "Fight and Guard add +2 power per hero.", "Luchar y Proteger aportan +2 de fuerza por héroe.", "Combattre et Tenir la ligne ajoutent +2 de puissance par héros.", "Lutar e Segurar a linha somam +2 de força por herói."), symbol: "⚔" },
+  { id: "echo", name: text("Halle des Echos", "Echo chamber", "Cámara del eco", "Chambre d’écho", "Câmara do eco"), description: text("Helfen und Heilgebet bringen +3 Kraft pro Person.", "Help and Healing prayer add +3 power per hero.", "Ayudar y Plegaria sanadora aportan +3 de fuerza por héroe.", "Aider et Prière de guérison ajoutent +3 de puissance par héros.", "Ajudar e Prece de cura somam +3 de força por herói."), symbol: "♫" },
+  { id: "arcane", name: text("Magischer Sturm", "Arcane storm", "Tormenta arcana", "Tempête arcanique", "Tempestade arcana"), description: text("Jede Klassenaktion bringt +2 Kraft.", "Each class action adds +2 power.", "Cada acción de clase aporta +2 de fuerza.", "Chaque action de classe ajoute +2 de puissance.", "Cada ação de classe concede +2 de força."), symbol: "✦" },
+  { id: "riches", name: text("Goldrausch", "Gold rush", "Fiebre del oro", "Ruée vers l’or", "Corrida do ouro"), description: text("Wer Beute sichert, erhält bei Erfolg zusätzlich 2 Gold.", "Looting grants 2 extra gold on success.", "Asegurar botín otorga 2 monedas extra al ganar.", "Récupérer le butin rapporte 2 pièces supplémentaires en cas de réussite.", "Pegar tesouro rende 2 moedas extras em caso de sucesso."), symbol: "¤" },
+  { id: "danger", name: text("Hinterhalt", "Ambush", "Emboscada", "Embuscade", "Emboscada"), description: text("Niederlage: alle +1 Schaden. Erfolg: alle +1 Ruhm.", "Failure: everyone takes +1 damage. Success: everyone gains +1 fame.", "Fracaso: todos reciben +1 de daño. Éxito: todos ganan +1 de fama.", "Échec : chacun subit +1 dégât. Réussite : chacun gagne +1 renommée.", "Falha: todos sofrem +1 de dano. Sucesso: todos ganham +1 de fama."), symbol: "⚡" }
 ];
-export function roomRules(language: "de" | "en"): DungeonRoomRule[] {
+export function roomRules(language: SupportedLanguage): DungeonRoomRule[] {
   return rules.map((rule) => ({ ...rule, name: rule.name[language], description: rule.description[language] }));
 }
 
@@ -74,7 +75,7 @@ export const roomPools: Record<"early" | "middle" | "late", Room[]> = {
   ]
 };
 
-export function localizedRoom(room: Room, language: "de" | "en", scale: number): DungeonEncounter {
+export function localizedRoom(room: Room, language: SupportedLanguage, scale: number): DungeonEncounter {
   return { id: room.id, name: room.name[language], flavor: room.flavor[language], artKey: room.artKey, kind: room.kind, difficulty: room.difficulty + scale, health: room.difficulty + scale, maxHealth: room.difficulty + scale, cleared: false };
 }
 

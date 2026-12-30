@@ -167,9 +167,10 @@ export interface DungeonPartyState extends BaseRoundState {
   campaignWon?: boolean;
   lastResolution?: DungeonResolution;
   lastRolls?: Array<{ playerId: string; roll: number; originalRoll?: number; contribution: number }>;
+  disconnectedAtByPlayerId?: Record<string, number>;
 }
 
-export type DungeonPartyPublicState = Omit<DungeonPartyState, "actionsByPlayer" | "responsesByPlayerId" | "handsByPlayerId" | "routeVotesByPlayer" | "campChoicesByPlayer" | "seed"> & {
+export type DungeonPartyPublicState = Omit<DungeonPartyState, "actionsByPlayer" | "responsesByPlayerId" | "handsByPlayerId" | "routeVotesByPlayer" | "campChoicesByPlayer" | "seed" | "disconnectedAtByPlayerId"> & {
   submittedCount: number;
   responseCount: number;
   routeVoteCount: number;

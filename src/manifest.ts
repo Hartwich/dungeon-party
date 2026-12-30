@@ -23,6 +23,7 @@ export const dungeonPartyManifest = {
   controllerLayout: "dungeon_party",
   supportsTeams: false,
   estimatedRoundDurationMs: 1_800_000,
+  broadcast: { reliableState: true },
   scoreScope: "game",
   ownsScreens: ["round_intro", "result"],
   visual: { accent: "#b7773e", icon: "tower", eyebrow: "Fantasy" },

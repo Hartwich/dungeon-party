@@ -7,7 +7,7 @@ import { DungeonAudioRig } from "./audio.js";
 
 interface HostState {
   game?: { phase?: string; state?: unknown } | null;
-  room?: { language?: import("@open-party-lab/game-core").SupportedLanguage } | null;
+  room?: { language?: import("@open-party-lab/game-core").SupportedLanguage; pausedBy?: unknown } | null;
 }
 interface HostSource {
   getState(): HostState | null;
@@ -174,8 +174,59 @@ function render(root: HTMLElement, appState: HostState | null, beat?: StoryBeat,
     ((state.preparedPower ?? 0) > 0 ? '<div class="dp-scout-bonus">⌖ +' + state.preparedPower + ' ' + (en ? 'PARTY POWER FROM SCOUTS' : 'GRUPPENKRAFT DURCH SPÄHER') + '</div>' : '') +
     campPanel + routeVoting + responseActions + (storyScene || resultPanel) + (!beat || ["verdict", "impact", "settled"].includes(beat.scene) ? modifiers : '') + pending +
     ((!final && !done || cinematic) ? '<section class="dp-party"><div class="dp-section-label"><span>' + (en ? "THE PARTY" : "DIE GRUPPE") + '</span><b>' + (state.partyMorale ?? 3) + " " + (en ? "MORALE" : "MORAL") + '</b></div><div class="dp-hero-grid">' + heroRows + "</div></section>" : "") +
-    '<footer class="dp-footer"><span>' + routeStatus + '</span><span>' + readyCount + "/" + heroes.length + " " + (state.stage === "voting" ? (en ? "votes" : "Stimmen") : state.stage === "response" ? (en ? "responses" : "Reaktionen") : readyPhase ? (en ? "ready" : "bereit") : (en ? "locked" : "entschieden")) +
-    '</span><span>' + (en ? "CO-OP PROGRESS · INDIVIDUAL FAME" : "KOOP-FORTSCHRITT · PERSÖNLICHER RUHM") + "</span></footer></main>";
+    '<footer class="dp-footer"><span>' + routeStatus + '</span><span data-dp-ready-count>' + readyCountText(state, heroes.length, en) + '</span><span>' + (en ? "CO-OP PROGRESS · INDIVIDUAL FAME" : "KOOP-FORTSCHRITT · PERSÖNLICHER RUHM") + "</span></footer></main>";
+}
+
+function readyCountText(state: Partial<DungeonPartyPublicState>, heroCount: number, en: boolean): string {
+  const readyPhase = state.stage === "reveal" || state.stage === "camp_reveal";
+  const readyCount = state.stage === "camp" ? state.campSubmittedCount ?? 0 : state.stage === "voting" ? state.routeVoteCount ?? 0
+    : state.stage === "response" ? state.responseCount ?? 0
+      : readyPhase ? Object.keys(state.continueByPlayerId ?? {}).length
+        : state.submittedCount ?? 0;
+  const suffix = state.stage === "voting" ? (en ? "votes" : "Stimmen")
+    : state.stage === "response" ? (en ? "responses" : "Reaktionen")
+      : readyPhase ? (en ? "ready" : "bereit")
+        : (en ? "locked" : "entschieden");
+  return `${readyCount}/${heroCount} ${suffix}`;
+}
+
+function renderSignatures(appState: HostState | null, beat: StoryBeat | undefined, soundEnabled: boolean): { sceneSignature: string; fullSignature: string } {
+  const state = (appState?.game?.state ?? {}) as Partial<DungeonPartyPublicState>;
+  const language = appState?.room?.language ?? "de";
+  const heroes = state.heroes ?? [];
+  const readyPhase = state.stage === "reveal" || state.stage === "camp_reveal";
+  const readyCount = state.stage === "camp" ? state.campSubmittedCount ?? 0 : state.stage === "voting" ? state.routeVoteCount ?? 0
+    : state.stage === "response" ? state.responseCount ?? 0
+      : readyPhase ? Object.keys(state.continueByPlayerId ?? {}).length
+        : state.submittedCount ?? 0;
+  const sceneSignature = JSON.stringify([
+    language,
+    appState?.game?.phase ?? "",
+    soundEnabled,
+    beat?.resolutionId ?? "",
+    beat?.scene ?? "",
+    beat?.index ?? -1,
+    state.stage ?? "",
+    state.phase ?? "",
+    state.encounterIndex ?? -1,
+    state.partyMorale ?? 3,
+    state.preparedPower ?? 0,
+    state.bossPhaseIndex ?? 0,
+    state.bossPhaseAttempts ?? 0,
+    state.campaignWon ?? false,
+    state.winnerPlayerId ?? "",
+    state.winnerPlayerIds ?? [],
+    state.lastResolution?.id ?? "",
+    state.routeHistory ?? [],
+    state.routeOptions ?? [],
+    state.campResults ?? [],
+    state.revealedActionsByPlayer ?? {},
+    state.encounters?.[state.encounterIndex ?? -1] ?? null,
+    heroes.map((h) => [h.playerId, h.name, h.classId, h.health, h.fame, h.gold, h.handCount ?? 0]),
+    readyPhase ? 0 : readyCount
+  ]);
+  const fullSignature = readyPhase ? `${sceneSignature}|ready:${readyCount}` : sceneSignature;
+  return { sceneSignature, fullSignature };
 }
 
 const expansionStyles = `
@@ -235,30 +286,96 @@ export const hostGame = {
     let soundEnabled = true;
     let timer: number | undefined;
     let beats: StoryBeat[] = [];
+    let lastSceneSignature = "";
+    let lastFullSignature = "";
+    let isPaused = false;
+    let currentBeatIndex = 0;
+    let beatEndAt = 0;
+    let remainingBeatMs = 0;
+    let performanceMode =
+      typeof document !== "undefined" &&
+      document.documentElement.getAttribute("data-opl-performance-mode") === "1";
+    const onPerformanceModeChange = (event: Event) => {
+      performanceMode = Boolean((event as CustomEvent<{ enabled?: boolean }>).detail?.enabled);
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("opl:performance-mode-change", onPerformanceModeChange);
+    }
+    const commitRender = (state: HostState | null) => {
+      const { sceneSignature, fullSignature } = renderSignatures(state, beat, soundEnabled);
+      if (fullSignature === lastFullSignature) return;
+      const gameState = (state?.game?.state ?? {}) as Partial<DungeonPartyPublicState>;
+      const readyPhase = gameState.stage === "reveal" || gameState.stage === "camp_reveal";
+      if (readyPhase && sceneSignature === lastSceneSignature) {
+        const readyEl = root.querySelector("[data-dp-ready-count]");
+        if (readyEl) {
+          readyEl.textContent = readyCountText(gameState, (gameState.heroes ?? []).length, (state?.room?.language ?? "de") !== "de");
+          lastFullSignature = fullSignature;
+          return;
+        }
+      }
+      render(root, state, beat, soundEnabled);
+      lastSceneSignature = sceneSignature;
+      lastFullSignature = fullSignature;
+    };
     const audio = new DungeonAudioRig((enabled) => {
       soundEnabled = enabled;
-      render(root, latestState, beat, soundEnabled);
+      commitRender(latestState);
     });
+    const scheduleBeatAdvance = (index: number, durationMs: number) => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = undefined;
+      currentBeatIndex = index;
+      remainingBeatMs = durationMs;
+      if (durationMs <= 0) return;
+      if (isPaused) {
+        beatEndAt = 0;
+        return;
+      }
+      beatEndAt = Date.now() + durationMs;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        enterBeat(index + 1);
+      }, durationMs);
+    };
     const enterBeat = (index: number) => {
       beat = beats[index];
       const result = ((latestState?.game?.state ?? {}) as Partial<DungeonPartyPublicState>).lastResolution;
       if (!beat || !result) return;
-      render(root, latestState, beat, soundEnabled);
+      commitRender(latestState);
       if (beat.scene === "cards") audio.card();
       else if (beat.scene === "rolls") audio.dice();
       else if (beat.scene === "verdict") audio.verdict(result.success);
       else if (beat.scene === "impact" && result.heroes.some((hero) => hero.healthDelta < 0)) audio.impact();
-      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const reduceMotion =
+        performanceMode ||
+        (typeof document !== "undefined" &&
+          document.documentElement.getAttribute("data-opl-performance-mode") === "1") ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const duration = reduceMotion ? (beat.scene === "settled" ? 0 : 160) : beat.scene === "actions" ? 540 : beat.scene === "cards" ? 640 : beat.scene === "rolls" ? 860 : beat.scene === "verdict" ? 1_450 : beat.scene === "impact" ? 1_350 : 0;
-      if (duration > 0) timer = window.setTimeout(() => enterBeat(index + 1), duration);
+      scheduleBeatAdvance(index, duration);
     };
     const update = (state: HostState | null) => {
       latestState = state;
+      const nextPaused = Boolean(state?.room?.pausedBy);
+      if (nextPaused !== isPaused) {
+        isPaused = nextPaused;
+        if (isPaused) {
+          if (timer !== undefined) {
+            window.clearTimeout(timer);
+            timer = undefined;
+            remainingBeatMs = Math.max(0, beatEndAt - Date.now());
+          }
+        } else if (beat && beat.scene !== "settled" && timer === undefined && remainingBeatMs > 0) {
+          scheduleBeatAdvance(currentBeatIndex, remainingBeatMs);
+        }
+      }
       const gameState = (state?.game?.state ?? {}) as Partial<DungeonPartyPublicState>;
       const resolution = gameState.lastResolution;
       const resolutionId = resolution?.id;
       if (resolutionId && resolutionId !== lastResolutionId && resolution) {
         if (timer !== undefined) window.clearTimeout(timer);
+        timer = undefined;
         lastResolutionId = resolutionId;
         beats = [
           ...resolution.heroes.map((_hero, index) => ({ resolutionId, scene: "actions" as const, index })),
@@ -277,8 +394,11 @@ export const hostGame = {
         lastResolutionId = undefined;
         beat = undefined;
         beats = [];
+        currentBeatIndex = 0;
+        beatEndAt = 0;
+        remainingBeatMs = 0;
       }
-      render(root, state, beat, soundEnabled);
+      commitRender(state);
     };
     const onRootClick = (event: MouseEvent) => {
       if (!(event.target instanceof Element) || !event.target.closest("[data-dp-sound]")) return;
@@ -290,6 +410,9 @@ export const hostGame = {
     return () => {
       unsubscribe();
       root.removeEventListener("click", onRootClick);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("opl:performance-mode-change", onPerformanceModeChange);
+      }
       if (timer !== undefined) window.clearTimeout(timer);
       audio.destroy();
       style.remove();

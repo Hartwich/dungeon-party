@@ -1,10 +1,11 @@
 import { dungeonCopy, bossPhaseName } from "../text.js";
-import { createBaseRoundState, roundPhaseDurations, transitionRoundState, type ScoreEntry, type ServerGame, type SupportedLanguage } from "@open-party-lab/game-core";
+import { createBaseRoundState, roundPhaseDurations, transitionRoundState, type ScoreEntry, type ServerGame, type ServerGameContext, type SupportedLanguage } from "@open-party-lab/game-core";
 import { classActions, dungeonPartyManifest } from "../manifest.js";
 import { campActions, cardCatalog, localizedRoom, roomPools, roomRules, routePools } from "../content.js";
 import type { DungeonActionId, DungeonCard, DungeonEncounter, DungeonPartyControllerState, DungeonPartyInput, DungeonPartyPublicState, DungeonPartyState, DungeonCampResult } from "../protocol.js";
 
 const maxHealth = 8;
+const disconnectGraceMs = 15_000;
 const bossPhaseNames = ["Der Vertrag", "Das Drachenfeuer", "Die letzte Klausel"];
 const bossPhaseCount = bossPhaseNames.length;
 const bossPhaseAttemptLimit = 2;
@@ -150,7 +151,7 @@ function resolveCamp(state: DungeonPartyState, now: number): DungeonPartyState {
   const handsByPlayerId = Object.fromEntries(Object.entries(state.handsByPlayerId).map(([id, hand]) => [id, [...hand]]));
   let preparedPower = state.preparedPower;
   const campResults: DungeonCampResult[] = heroes.map((hero, index) => {
-    const action = state.campChoicesByPlayer[hero.playerId]!;
+    const action = state.campChoicesByPlayer[hero.playerId] ?? "rest";
     const before = hero.health;
     const cost = campActions[action].cost;
     hero.gold -= cost;
@@ -278,7 +279,7 @@ function resolveEncounter(state: DungeonPartyState, now: number): DungeonPartySt
         if (target && targetRoll && targetRoll.roll <= 3) {
           targetRoll.originalRoll ??= targetRoll.roll;
           const newRoll = Math.max(targetRoll.roll, rollD6());
-          const action = state.actionsByPlayer[target.playerId]!.action;
+          const action = state.actionsByPlayer[target.playerId]?.action ?? "fight";
           const items = target.items.reduce((sum, item) => sum + item.attack, 0);
           const difference = playerPower(target.classId, action, newRoll, items) - playerPower(target.classId, action, targetRoll.roll, items);
           targetRoll.roll = newRoll;
@@ -522,21 +523,29 @@ export const serverGame: ServerGame<DungeonPartyState, DungeonPartyInput, Dungeo
   },
   tick(state, _deltaMs, context) {
     if (state.phase !== "playing") return state;
-    if (state.stage === "camp" && Object.keys(state.campChoicesByPlayer).length >= state.heroes.length) return resolveCamp(state, context.now);
-    if (state.stage === "camp_reveal" && Object.keys(state.continueByPlayerId).length >= state.heroes.length) return startPlanning(state, context.now, state.encounterIndex);
-    if (state.stage === "voting" && Object.keys(state.routeVotesByPlayer).length >= state.heroes.length) {
-      return resolveRouteVote(state, context.now);
+    const nextState = syncDisconnectTimestamps(state, context);
+    if (nextState.stage === "camp" && isStageComplete(nextState, nextState.campChoicesByPlayer, context)) {
+      return resolveCamp(nextState, context.now);
     }
-    if (state.stage === "planning" && state.phase === "playing" && Object.keys(state.actionsByPlayer).length >= state.heroes.length) {
-      return openResponseWindow(state, context.now);
+    if (nextState.stage === "camp_reveal" && isStageComplete(nextState, nextState.continueByPlayerId, context)) {
+      return startPlanning(nextState, context.now, nextState.encounterIndex);
     }
-    if (state.stage === "response" && Object.keys(state.responsesByPlayerId).length >= state.heroes.length) return resolveEncounter(state, context.now);
-    if (state.stage === "reveal" && Object.keys(state.continueByPlayerId).length >= state.heroes.length) {
-      const current = state.encounters[state.encounterIndex];
-      const nextIndex = current?.id === "boss" && !current.cleared ? state.encounterIndex : state.encounterIndex + 1;
-      return startPlanning(state, context.now, nextIndex);
+    if (nextState.stage === "voting" && isStageComplete(nextState, nextState.routeVotesByPlayer, context)) {
+      return resolveRouteVote(nextState, context.now);
     }
-    return state;
+    if (nextState.stage === "planning" && isStageComplete(nextState, nextState.actionsByPlayer, context)) {
+      const filled = fillMissingPlanningActions(nextState);
+      return openResponseWindow(filled, context.now);
+    }
+    if (nextState.stage === "response" && isStageComplete(nextState, nextState.responsesByPlayerId, context)) {
+      return resolveEncounter(nextState, context.now);
+    }
+    if (nextState.stage === "reveal" && isStageComplete(nextState, nextState.continueByPlayerId, context)) {
+      const current = nextState.encounters[nextState.encounterIndex];
+      const nextIndex = current?.id === "boss" && !current.cleared ? nextState.encounterIndex : nextState.encounterIndex + 1;
+      return startPlanning(nextState, context.now, nextIndex);
+    }
+    return nextState;
   },
   isRoundFinished(state) { return state.stage === "complete"; },
   buildScore(state): ScoreEntry[] {
@@ -544,7 +553,7 @@ export const serverGame: ServerGame<DungeonPartyState, DungeonPartyInput, Dungeo
     return state.heroes.map((hero) => ({ playerId: hero.playerId, delta: hero.fame, reason: dungeonCopy(state.language, "Dungeon-Ruhm", "Dungeon fame") }));
   },
   toPublicState(state) {
-    const { actionsByPlayer: _actions, responsesByPlayerId: _responses, handsByPlayerId: _hands, routeVotesByPlayer: _votes, campChoicesByPlayer: _camp, seed: _seed, ...publicState } = state;
+    const { actionsByPlayer: _actions, responsesByPlayerId: _responses, handsByPlayerId: _hands, routeVotesByPlayer: _votes, campChoicesByPlayer: _camp, seed: _seed, disconnectedAtByPlayerId: _disconnected, ...publicState } = state;
     const revealed = state.stage === "response"
       ? Object.fromEntries(Object.entries(state.actionsByPlayer).map(([playerId, action]) => [playerId, action.action]))
       : state.stage === "reveal" || state.stage === "complete"
@@ -554,14 +563,73 @@ export const serverGame: ServerGame<DungeonPartyState, DungeonPartyInput, Dungeo
   },
   toControllerStateForPlayer(state, _context, playerId) {
     const publicState = serverGame.toPublicState!(state, _context);
-    const revealed = state.stage === "response"
-      ? Object.fromEntries(Object.entries(state.actionsByPlayer).map(([id, action]) => [id, action.action]))
-      : state.stage === "reveal" || state.stage === "complete"
-        ? Object.fromEntries((state.lastResolution?.heroes ?? []).map((entry) => [entry.playerId, entry.action]))
-      : {};
     const ownResponse = state.responsesByPlayerId[playerId];
     const ownResponseCard = ownResponse?.cardId ? state.handsByPlayerId[playerId]?.find((card) => card.id === ownResponse.cardId) : undefined;
     const privateHand = state.handsByPlayerId[playerId] ?? [];
-    return { ...publicState, ownCampSubmitted: Boolean(state.campChoicesByPlayer[playerId]), ownHand: ownResponseCard ? privateHand.filter((card) => card.id !== ownResponseCard.id) : privateHand, ownResponseCard, ownResponseTargetName: state.heroes.find((hero) => hero.playerId === ownResponse?.targetPlayerId)?.name, revealedActionsByPlayer: revealed, ownActionSubmitted: Boolean(state.actionsByPlayer[playerId]), ownResponseSubmitted: Boolean(state.responsesByPlayerId[playerId]), ownHasPlayableResponse: hasPlayableResponse(state, playerId), ownVoteSubmitted: Boolean(state.routeVotesByPlayer[playerId]), ownContinueSubmitted: Boolean(state.continueByPlayerId[playerId]), availableTargets: state.heroes.filter((hero) => hero.playerId !== playerId).map(({ playerId: id, name }) => ({ playerId: id, name })) } satisfies DungeonPartyControllerState;
+    return { ...publicState, ownCampSubmitted: Boolean(state.campChoicesByPlayer[playerId]), ownHand: ownResponseCard ? privateHand.filter((card) => card.id !== ownResponseCard.id) : privateHand, ownResponseCard, ownResponseTargetName: state.heroes.find((hero) => hero.playerId === ownResponse?.targetPlayerId)?.name, ownActionSubmitted: Boolean(state.actionsByPlayer[playerId]), ownResponseSubmitted: Boolean(state.responsesByPlayerId[playerId]), ownHasPlayableResponse: hasPlayableResponse(state, playerId), ownVoteSubmitted: Boolean(state.routeVotesByPlayer[playerId]), ownContinueSubmitted: Boolean(state.continueByPlayerId[playerId]), availableTargets: state.heroes.filter((hero) => hero.playerId !== playerId).map(({ playerId: id, name }) => ({ playerId: id, name })) } satisfies DungeonPartyControllerState;
   }
 };
+
+function isPlayerConnected(players: ServerGameContext["players"], playerId: string): boolean {
+  for (const player of players) {
+    if (player.id === playerId) return player.connected;
+  }
+  return false;
+}
+
+function syncDisconnectTimestamps(state: DungeonPartyState, context: ServerGameContext): DungeonPartyState {
+  const current = state.disconnectedAtByPlayerId ?? {};
+  let hasChange = false;
+  for (const hero of state.heroes) {
+    const connected = isPlayerConnected(context.players, hero.playerId);
+    const tracked = current[hero.playerId] !== undefined;
+    if (connected === tracked) {
+      hasChange = true;
+      break;
+    }
+  }
+  if (!hasChange) return state;
+
+  const next: Record<string, number> = { ...current };
+  for (const hero of state.heroes) {
+    const connected = isPlayerConnected(context.players, hero.playerId);
+    if (connected) {
+      delete next[hero.playerId];
+    } else if (next[hero.playerId] === undefined) {
+      next[hero.playerId] = context.now;
+    }
+  }
+  return { ...state, disconnectedAtByPlayerId: next };
+}
+
+function isStageComplete(
+  state: DungeonPartyState,
+  submitted: Record<string, unknown>,
+  context: ServerGameContext
+): boolean {
+  const disconnectedAt = state.disconnectedAtByPlayerId ?? {};
+  return state.heroes.every((hero) => {
+    if (Object.hasOwn(submitted, hero.playerId)) return true;
+    if (isPlayerConnected(context.players, hero.playerId)) return false;
+    const since = disconnectedAt[hero.playerId];
+    return since !== undefined && context.now - since >= disconnectGraceMs;
+  });
+}
+
+function fillMissingPlanningActions(state: DungeonPartyState): DungeonPartyState {
+  let missing = false;
+  for (const hero of state.heroes) {
+    if (!state.actionsByPlayer[hero.playerId]) {
+      missing = true;
+      break;
+    }
+  }
+  if (!missing) return state;
+  const actionsByPlayer = { ...state.actionsByPlayer };
+  for (const hero of state.heroes) {
+    if (!actionsByPlayer[hero.playerId]) {
+      actionsByPlayer[hero.playerId] = { action: "fight" };
+    }
+  }
+  return { ...state, actionsByPlayer };
+}
